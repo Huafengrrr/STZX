@@ -53,6 +53,13 @@ class DeviceBindingManager(
         val request = Request.Builder()
             .url(uniCloudUrl)
             .post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .apply {
+                context.getSharedPreferences("STZX_DEVICE_AUTH", Context.MODE_PRIVATE)
+                    .getString("DEVICE_TOKEN", "")
+                    .orEmpty()
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { header("Authorization", "Bearer $it") }
+            }
             .build()
 
         client.newCall(request).enqueue(object : Callback {
@@ -68,13 +75,22 @@ class DeviceBindingManager(
                     val resJson = JSONObject(resStr ?: "")
                     if (!resJson.getBoolean("success")) return
 
+                    resJson.optString("deviceToken").takeIf { it.isNotEmpty() }?.let {
+                        context.getSharedPreferences("STZX_DEVICE_AUTH", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("DEVICE_TOKEN", it)
+                            .apply()
+                    }
+
                     val isBound = resJson.getBoolean("isBound")
-                    val code = resJson.getString("pairingCode")
 
                     if (!isBound) {
-                        // 把配对码数字用双空格隔开，防止 TTS 读成十几万
-                        val spacedCode = code.toCharArray().joinToString("  ")
-                        val textToSpeak = "欢迎使用声途智行。您的盲杖配对码是：$spacedCode。请家属在亲友端输入绑定。"
+                        val code = PairingCodeFormatter.normalize(resJson.optString("pairingCode"))
+                        if (code == null) {
+                            Log.e(TAG, "服务端返回的配对码格式无效")
+                            return
+                        }
+                        val textToSpeak = PairingCodeFormatter.toSpeech(code)
 
                         Handler(Looper.getMainLooper()).post {
                             if (!isPairingCodeSpeaking) {

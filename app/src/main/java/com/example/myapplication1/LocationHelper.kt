@@ -303,6 +303,13 @@ class LocationHelper(
             .url(uniCloudUrl)
             .post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .addHeader("Content-Type", "application/json")
+            .apply {
+                context.getSharedPreferences("STZX_DEVICE_AUTH", Context.MODE_PRIVATE)
+                    .getString("DEVICE_TOKEN", "")
+                    .orEmpty()
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { header("Authorization", "Bearer $it") }
+            }
             .build()
 
         client.newCall(request).enqueue(object : Callback {

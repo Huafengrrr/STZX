@@ -1,0 +1,23 @@
+{
+  "bsonType": "object",
+  "description": "SOS and fall alerts independent of location availability",
+  "permission": {
+    ".read": false,
+    ".create": false,
+    ".update": false,
+    ".delete": false
+  },
+  "required": ["device_id", "type", "occurred_at", "server_time", "acknowledged"],
+  "properties": {
+    "_id": { "description": "Database ID" },
+    "device_id": { "bsonType": "string" },
+    "type": { "bsonType": "string", "enum": ["FALL", "SOS"] },
+    "latitude": { "bsonType": "double" },
+    "longitude": { "bsonType": "double" },
+    "occurred_at": { "bsonType": "long" },
+    "server_time": { "bsonType": "long" },
+    "acknowledged": { "bsonType": "bool" },
+    "acknowledged_by": { "bsonType": "string" },
+    "acknowledged_at": { "bsonType": "long" }
+  }
+}

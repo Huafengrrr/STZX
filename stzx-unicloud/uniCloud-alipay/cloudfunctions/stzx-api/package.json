@@ -1,0 +1,18 @@
+{
+  "name": "stzx-api",
+  "version": "1.0.0",
+  "description": "STZX Android HTTP API",
+  "main": "index.js",
+  "scripts": {
+    "test": "node self-check.js"
+  },
+  "dependencies": {},
+  "cloudfunction-config": {
+    "concurrency": 10,
+    "memorySize": 512,
+    "path": "/stzx-api",
+    "timeout": 30,
+    "triggers": [],
+    "runtime": "Nodejs18"
+  }
+}

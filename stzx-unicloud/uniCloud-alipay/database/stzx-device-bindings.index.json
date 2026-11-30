@@ -1,0 +1,23 @@
+[
+  {
+    "IndexName": "user_device_unique",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "user_id", "Direction": "1", "Type": "varchar" },
+        { "Name": "device_id", "Direction": "1", "Type": "varchar" }
+      ],
+      "MgoIsUnique": true,
+      "MgoIsSparse": false
+    }
+  },
+  {
+    "IndexName": "device_bindings",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "device_id", "Direction": "1", "Type": "varchar" }
+      ],
+      "MgoIsUnique": false,
+      "MgoIsSparse": false
+    }
+  }
+]

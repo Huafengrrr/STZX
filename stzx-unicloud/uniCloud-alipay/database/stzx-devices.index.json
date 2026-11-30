@@ -1,0 +1,24 @@
+[
+  {
+    "IndexName": "device_id_unique",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "device_id", "Direction": "1", "Type": "varchar" }
+      ],
+      "MgoIsUnique": true,
+      "MgoIsSparse": false
+    }
+  },
+  {
+    "IndexName": "pairing_code_lookup",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "pairing_code_hash", "Direction": "1", "Type": "varchar" },
+        { "Name": "pairing_used", "Direction": "1", "Type": "bool" },
+        { "Name": "pairing_expires_at", "Direction": "1", "Type": "long" }
+      ],
+      "MgoIsUnique": false,
+      "MgoIsSparse": false
+    }
+  }
+]

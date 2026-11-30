@@ -1,0 +1,13 @@
+[
+  {
+    "IndexName": "device_fix_time",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "device_id", "Direction": "1", "Type": "varchar" },
+        { "Name": "fix_time", "Direction": "-1", "Type": "long" }
+      ],
+      "MgoIsUnique": false,
+      "MgoIsSparse": false
+    }
+  }
+]

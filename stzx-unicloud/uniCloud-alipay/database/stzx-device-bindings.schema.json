@@ -1,0 +1,19 @@
+{
+  "bsonType": "object",
+  "description": "User to device bindings",
+  "permission": {
+    ".read": false,
+    ".create": false,
+    ".update": false,
+    ".delete": false
+  },
+  "required": ["user_id", "device_id", "role", "created_at"],
+  "properties": {
+    "_id": { "description": "Database ID" },
+    "user_id": { "bsonType": "string" },
+    "device_id": { "bsonType": "string" },
+    "device_name": { "bsonType": "string" },
+    "role": { "bsonType": "string", "enum": ["family"] },
+    "created_at": { "bsonType": "long" }
+  }
+}

@@ -1,67 +1,56 @@
-# 🌟 声途智行 (ShengTuZhiXing) APP v1.0
+# 声途智行 STZX
 
-> 一款基于计算机视觉与深度学习的安卓无障碍出行辅助应用（智能盲杖），致力于用科技为视障人士提供更安全的出行体验。
+声途智行是一套面向视障用户及其亲友的辅助出行系统。Android 主端连接 USB 双目摄像头，在手机上处理画面并提供语音提示。亲友端提供授权绑定、位置和轨迹查看等协同功能，uniCloud 提供鉴权、位置、告警和场景问答接口。
 
-## 📖 项目简介
+本项目获得大学生计算机设计大赛广东省二等奖、全国三等奖，目前持续迭代。
 
-“声途智行”是一款运行在 Android 平台上的智能辅助出行 APP。本项目利用终端侧的人工智能技术，将智能手机转化为视障人士的“智能盲杖”。通过实时识别前方道路障碍物，并动态计算障碍物的相对距离与移动速度，辅助用户感知周围环境，保障出行安全。
+## 功能与进度
 
-## ✨ 核心功能
+| 功能 | 当前状态 |
+| --- | --- |
+| 本地环境感知 | 主端接入 TFLite 目标检测、OpenCV 双目测距和 Android 语音播报。实际效果受模型、镜头与标定影响。 |
+| 主动场景问答 | 通过云函数向配置的视觉模型提交单帧和问题。依赖网络及有效服务配置。 |
+| 亲友协同 | 已有登录、绑定、位置、轨迹和告警相关实现。告警送达和异常恢复仍需端到端验收。 |
+| 模型迭代 | 正在采集真实视角样本和验证新模型。本次运行资源为 `app/src/main/assets/yolo.tflite`。 |
 
-* **👁️ 实时目标检测**：内置深度学习大模型 (`YOLOv8`)，利用 TensorFlow Lite 在移动端进行推理，能够精准识别道路上的行人、车辆及各类常见障碍物。
-* **📏 智能测距 (优化中)**：通过视觉算法估算障碍物与用户之间的物理距离，提供前置安全预警。
-* **🏃‍♂️ 实时测速 (优化中)**：动态监测移动障碍物的相对速度，判断潜在碰撞风险。
-* **💻 纯本地化运行**：核心 AI 模型 (`yolo.tflite`) 完全部署在本地，无需依赖网络环境即可进行实时演算，保证了极低的延迟和高度的隐私保护。
+本项目处于工程验证阶段。语音提示用于辅助理解环境，行走和过街仍需依靠白杖、定向行走训练及现场判断。
 
-## 🛠️ 技术栈
+## 项目结构
 
-* **开发环境**：Android Studio
-* **核心语言**：Kotlin / Java, Android XML
-* **AI 引擎**：TensorFlow Lite
-* **底层模型**：YOLOv8 (74MB)
-* **版本控制**：Git, Git LFS (Large File Storage)
+| 路径 | 用途 |
+| --- | --- |
+| [app](./app) | Android 主端，包含相机接入、目标检测、测距及语音操作 |
+| [STZX_Family](./STZX_Family) | 可单独打开的 Android 亲友端 |
+| [stzx-unicloud](./stzx-unicloud) | 当前 uniCloud 支付宝云源码与数据库结构 |
+| [docs/product](./docs/product) | 产品分析、PRD 和 AI 产品文档 |
 
-## ⚠️ 当前版本已知问题 (v1.0)
+## 产品文档
 
-作为 1.0 初始版本，目前核心架构已搭建完毕，但在复杂环境下的软件测试中发现以下问题，将在后续版本中持续迭代修复：
-* **[Bug]** 测距功能：在光线复杂或目标边缘模糊时，距离测算偶尔不够稳定，存在数据跳动。
-* **[Bug]** 测速功能：在特定场景（如目标快速横向移动）下，测速数据有时无法正常显示。
+| 文档 | 内容 |
+| --- | --- |
+| [产品分析](./docs/product/声途智行_产品分析_V1.0.docx) | 用户任务、产品定位、现状和迭代取舍 |
+| [产品需求文档](./docs/product/声途智行_PRD产品需求文档_V1.0.docx) | 功能规格、异常流程和验收用例 |
+| [AI 需求说明书](./docs/product/声途智行_AI需求说明书_V1.0.docx) | 本地感知、语音调度、主动问答和降级规则 |
+| [模型能力匹配矩阵](./docs/product/声途智行_模型能力匹配矩阵_V1.0.docx) | 任务与模型匹配、适用条件和对照测试 |
+| [AI 评估指标体系](./docs/product/声途智行_AI评估指标体系_V1.0.docx) | 统计口径、建议门槛和发布阻断条件 |
 
-## 🚀 快速开始 (安装与运行)
+## 本地运行
 
-### 1. 环境要求
-* Android Studio (建议最新版本)
-* Android 物理设备 (需支持摄像头，推荐 Android 10.0 及以上系统)
-* **🚨 极其重要：由于本项目包含 74MB 的 AI 模型文件，克隆代码前请务必确保本地已安装 [Git LFS](https://git-lfs.github.com/)。**
+1. 安装 Git LFS 后执行以下命令获取主端代码及模型文件。
 
+   ```bash
+   git lfs install
+   git clone https://github.com/Huafengrrr/STZX.git
+   cd STZX
+   git lfs pull
+   ```
 
-### 2. 克隆项目
-请在终端中依次执行以下命令：
-```bash
-# 1. 安装并初始化 Git LFS（如已安装可跳过）
-git lfs install
+2. 用 Android Studio 打开仓库根目录运行主端，或打开 `STZX_Family` 单独运行亲友端。主端完整测试需要支持 USB OTG 的 ARM64 Android 手机和兼容双目摄像头。Android SDK 组件以各自的 `app/build.gradle.kts` 为准。
+3. 云端部署见 [uniCloud 部署说明](./stzx-unicloud/README.md)。将自己的云函数地址通过 `STZX_API_URL` 传入两个 Android 项目。使用高德导航或地图时在本机构建配置中设置 `AMAP_WEB_KEY`，亲友端地图 SDK 还需 `AMAP_ANDROID_KEY`。Android 地图密钥应与应用包名和签名绑定。
+4. 以下 PowerShell 示例在需要构建的 Android 项目目录下执行。密钥可放在本机用户级 Gradle 配置中。部署侧的 `DEEPSEEK_API_KEY` 和 `STZX_AUTH_SECRET` 通过云函数环境变量配置。
 
-# 2. 克隆仓库到本地
-git clone [https://github.com/Huafengrrr/STZX.git](https://github.com/Huafengrrr/STZX.git)
-```
-### 3. 模型配置检查
-克隆完成后，请务必检查 app/src/main/assets/ 目录下是否存在 yolo.tflite 文件，且大小约为 74MB。
-(如果该文件只有几 KB，说明 LFS 拉取失败，请在终端执行 git lfs pull 手动拉取，或直接从 GitHub Releases / 网页端下载该模型放入对应目录。)
+   ```powershell
+   .\gradlew.bat assembleDebug -PSTZX_API_URL=https://your-domain.example/stzx-api
+   ```
 
-### 4. 编译与运行
-使用 Android Studio 打开本项目目录。
-
-等待 Gradle Sync 构建完成。
-
-连接你的 Android 手机，点击 Run (绿色三角形) 部署到设备即可体验。
-
-📅 后续迭代计划 (TODO)
-[ ] 算法优化：修复测距和测速的 Bug，提升复杂场景下的识别稳定率。
-
-[ ] 前端交互体验：优化前端 UI 界面布局，完善无障碍读屏器 (TalkBack) 的适配。
-
-[ ] 软件测试：引入更完善的自动化测试用例，覆盖更多极端环境下的边缘测试。
-
-[ ] 性能调优：进一步压缩 TFLite 模型体积，降低长时间运行带来的设备发热和功耗。
-
-由 Huafengrrr 开发与维护。欢迎提交 Issue 或 Pull Request 共同探讨改进方案！
+云函数目录下可以执行 `npm test` 运行本地自检。真机实测应覆盖相机断开、离线提示、语音打断和求助回执。

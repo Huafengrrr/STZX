@@ -1,8 +1,11 @@
 package com.example.myapplication1
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -13,21 +16,24 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Build
 import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.TextureView
+import android.text.InputType
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.jiangdg.ausbc.CameraClient
@@ -61,6 +67,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
@@ -72,10 +79,24 @@ class MainActivity : AppCompatActivity() {
 
     //  新增：设备的全局唯一硬件码
     private var myDeviceId: String = ""
-    //  新增：标记是否已经被家属绑定
-    private var isDeviceBound: Boolean = false
-    //  新增：防止配对码播报期间被下一轮轮询重复打断
-    private var isPairingCodeSpeaking = false
+    private var isRecoveryDialogShowing = false
+
+    private fun deviceToken(): String = getSharedPreferences("STZX_DEVICE_AUTH", Context.MODE_PRIVATE)
+        .getString("DEVICE_TOKEN", "")
+        .orEmpty()
+
+    private fun saveDeviceToken(token: String) {
+        getSharedPreferences("STZX_DEVICE_AUTH", Context.MODE_PRIVATE)
+            .edit()
+            .putString("DEVICE_TOKEN", token)
+            .apply()
+    }
+
+    private fun Request.Builder.withDeviceAuth(): Request.Builder = apply {
+        deviceToken().takeIf { it.isNotEmpty() }?.let {
+            header("Authorization", "Bearer $it")
+        }
+    }
 
     /**
      * 目标检测数据类 (Data Class)
@@ -95,6 +116,7 @@ class MainActivity : AppCompatActivity() {
     // ===== 状态控制变量 =====
     private var lastVolumeClickTime = 0L // 记录上次按下音量键的时间，防抖
     private var latestBitmap: Bitmap? = null // 缓存最新的摄像头画面，供 LLM 分析使用
+    @Volatile private var isLlmRequestInFlight = false
 
     // =====  关键帧保存（方案A：本地保存）=====
     private var lastFrameSaveTime = 0L       // 上次保存帧的时间戳（毫秒）
@@ -102,11 +124,14 @@ class MainActivity : AppCompatActivity() {
     private val FRAME_SAVE_INTERVAL_MS = 1000L // 每秒保存一帧
     private var isFrameSavingEnabled = true    // 是否启用帧保存（可通过语音或按键切换）
 
-    // ===== API 密钥与地址 =====
-    private val API_URL = "https://u755199-86f1-40c5b23f.westd.seetacloud.com:8443" // AutoDL Qwen-VL 模型接口地址
-    private val MODEL_NAME = "qwen3-vl:8b" // 请求的大模型名称
-    private val AMAP_WEB_KEY = "66eafa772acc05e7a8e587b4bd69074e" // 高德地图 Web 服务 API Key
+    // ===== API 配置 =====
+    private val AMAP_WEB_KEY = BuildConfig.AMAP_WEB_KEY // 高德地图 Web 服务 API Key
     private val client = OkHttpClient() // OkHttp 网络请求客户端
+    private val visionClient = client.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .build()
 
     // =====  导航与寻址专用的后台状态变量 =====
     private var locationTimer: java.util.Timer? = null // 后台静默定位定时器
@@ -178,6 +203,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fpsTextView: TextView
     private var frameCount = 0
     private var lastFpsTime = 0L
+    @Volatile private var yoloStatus = "未运行"
     private lateinit var fallDetector: FallDetector // 跌倒检测模块 (需外部实现)
 
     //  核心绑定：双目分屏相关的 UI 组件
@@ -218,6 +244,9 @@ class MainActivity : AppCompatActivity() {
         "公交车", // 5: bus
         "自行车"  // 6: bicycle
     )
+
+    // 当前 yolo.tflite 是 COCO 80 类模型，只保留本应用需要且模型确实支持的类别。
+    private val cocoClassToLabelId = mapOf(0 to 1, 1 to 6, 2 to 3, 5 to 5, 7 to 4)
 
     //  核心修改 2：危险/大件物品白名单
     // 注意：去掉了"人行道(sidewalk)"，因为你肯定不想盲杖对盲人说“警告，距离人行道过近请避让”
@@ -330,8 +359,8 @@ class MainActivity : AppCompatActivity() {
                 tts.setLanguage(Locale.CHINESE)
                 speakOut("声途智行启动成功", isInterrupt = false)
 
-                //  就在这里！只要 TTS 初始化成功，立刻开始设备鉴权与播报配对码！
-                initDeviceBinding()
+                // 静默初始化设备令牌，暂不启用亲友端配对播报。
+                initDeviceAuth()
             }
         }
 
@@ -347,10 +376,17 @@ class MainActivity : AppCompatActivity() {
         }
         fallDetector.start()
 
-        // 加载 YOLOv8 TFLite 模型，开启 4 线程加速
+        // 加载当前 YOLO12n TFLite 基线模型。
         try {
             tflite = Interpreter(loadModelFile("yolo.tflite"), Interpreter.Options().apply { numThreads = 1 })
-        } catch (e: Exception) { Log.e("TFLite", "模型加载失败", e) }
+            val input = tflite.getInputTensor(0)
+            val output = tflite.getOutputTensor(0)
+            yoloStatus = "已加载"
+            Log.i("YOLO_AI", "模型已加载 input=${input.shape().contentToString()} ${input.dataType()}, output=${output.shape().contentToString()} ${output.dataType()}")
+        } catch (e: Exception) {
+            yoloStatus = "模型加载失败"
+            Log.e("TFLite", "模型加载失败", e)
+        }
 
         // 检查并请求权限
         if (requiredPermissions.all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }) {
@@ -361,30 +397,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================  智能导航、寻址与物联网绑定核心逻辑 ==================
+    // ==================  智能导航、寻址与设备鉴权核心逻辑 ==================
 
     /**
-     * 初始化设备绑定逻辑（向云端获取配对码并播报）
+     * 向云端初始化设备并保存设备令牌。
      */
-    private fun initDeviceBinding() {
+    private fun initDeviceAuth() {
         // 获取这台手机全球唯一的 Android 硬件 ID
         myDeviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
 
-        val uniCloudUrl = "https://fc-mp-6aceaf7c-21e7-4eb1-a4f8-8e2bbdb8d479.next.bspapp.com/uploadLocation"
         val json = JSONObject()
         json.put("action", "initDevice")
         json.put("deviceId", myDeviceId)
 
         val request = Request.Builder()
-            .url(uniCloudUrl)
+            .url(BuildConfig.STZX_API_URL)
             .post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .withDeviceAuth()
             .build()
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                Log.e("BlindCane", "获取配对码网络失败", e)
-                // 网络失败的话，过10秒再重试
-                Handler(Looper.getMainLooper()).postDelayed({ initDeviceBinding() }, 10000)
+                Log.e("BlindCane", "设备初始化网络失败", e)
+                Handler(Looper.getMainLooper()).postDelayed({ initDeviceAuth() }, 10000)
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -392,49 +427,75 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val resJson = JSONObject(resStr ?: "")
                     if (resJson.getBoolean("success")) {
-                        val isBound = resJson.getBoolean("isBound")
-                        val code = resJson.getString("pairingCode")
-
-                        if (!isBound) {
-                            //  核心优化：把 123456 变成 "1  2  3  4  5  6" 防止被读成十几万，双空格分隔比逗号更流畅
-                            val spacedCode = code.toCharArray().joinToString("  ")
-                            val textToSpeak = "欢迎使用声途智行。您的盲杖配对码是：$spacedCode。请家属在亲友端输入绑定。"
-
-                            runOnUiThread {
-                                //  防重播：正在播报配对码时不重复触发，避免播到一半被打断重来
-                                if (!isPairingCodeSpeaking) {
-                                    isPairingCodeSpeaking = true
-                                    // 播完之后才触发下一轮绑定查询，从根本上杜绝自我打断
-                                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                                        override fun onStart(utteranceId: String?) {}
-                                        override fun onDone(utteranceId: String?) {
-                                            isPairingCodeSpeaking = false
-                                            // 说完了，等 3 秒再向云端问一次"我被绑定了吗？"
-                                            if (!isDeviceBound) {
-                                                Handler(Looper.getMainLooper()).postDelayed({ initDeviceBinding() }, 3000)
-                                            }
-                                        }
-                                        override fun onError(utteranceId: String?) {
-                                            isPairingCodeSpeaking = false
-                                        }
-                                    })
-                                    tts.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "PAIRING_CODE")
-                                }
-                                //  正在播报中：不打断，轮询下一次交给 onDone 回调处理
-                            }
-                        } else {
-                            // 如果之前是未绑定状态，现在发现被绑定了，播报成功！
-                            if (!isDeviceBound) {
-                                runOnUiThread {
-                                    speakOut("盲杖绑定成功！开始为您导航。", isInterrupt = true)
-                                }
-                                isDeviceBound = true
-                            }
-                            // 已经绑定的情况，正常往下执行避障逻辑即可
+                        resJson.optString("deviceToken").takeIf { it.isNotEmpty() }?.let(::saveDeviceToken)
+                    } else if (resJson.optString("errorCode") == "DEVICE_AUTH_REQUIRED") {
+                        runOnUiThread {
+                            speakOut("设备认证已失效，请让已绑定的亲友端生成恢复码。", isInterrupt = true)
+                            showDeviceRecoveryDialog()
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e("BlindCane", "解析配对数据失败", e)
+                    Log.e("BlindCane", "解析设备初始化数据失败", e)
+                }
+            }
+        })
+    }
+
+    private fun showDeviceRecoveryDialog() {
+        if (isRecoveryDialogShowing || isFinishing) return
+        isRecoveryDialogShowing = true
+        val input = EditText(this).apply {
+            hint = "请输入8位恢复码"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setPadding(48, 24, 48, 24)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("恢复设备认证")
+            .setMessage("请在亲友端的设备页面点击“恢复认证”，再输入显示的8位恢复码。")
+            .setView(input)
+            .setPositiveButton("恢复") { _, _ ->
+                val code = input.text.toString().trim()
+                if (code.matches(Regex("^\\d{8}$"))) {
+                    recoverDevice(code)
+                } else {
+                    Toast.makeText(this, "请输入完整的8位恢复码", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("稍后", null)
+            .create()
+        dialog.setOnDismissListener { isRecoveryDialogShowing = false }
+        dialog.show()
+    }
+
+    private fun recoverDevice(recoveryCode: String) {
+        val json = JSONObject().apply {
+            put("action", "recoverDevice")
+            put("deviceId", myDeviceId)
+            put("recoveryCode", recoveryCode)
+        }
+        val request = Request.Builder()
+            .url(BuildConfig.STZX_API_URL)
+            .post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "设备恢复失败，请检查网络", Toast.LENGTH_SHORT).show() }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
+                runOnUiThread {
+                    if (result?.optBoolean("success") == true) {
+                        val token = result.optString("deviceToken")
+                        if (token.isNotEmpty()) {
+                            saveDeviceToken(token)
+                            speakOut("设备认证恢复成功。", isInterrupt = true)
+                            initDeviceAuth()
+                        }
+                    } else {
+                        Toast.makeText(this@MainActivity, result?.optString("msg", "设备恢复失败"), Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         })
@@ -572,8 +633,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val uniCloudUrl = "https://fc-mp-6aceaf7c-21e7-4eb1-a4f8-8e2bbdb8d479.next.bspapp.com/uploadLocation"
-
         //  修复：确保 deviceId 已初始化
         if (myDeviceId.isEmpty()) {
             myDeviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
@@ -595,9 +654,10 @@ class MainActivity : AppCompatActivity() {
 
         val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
-            .url(uniCloudUrl)
+            .url(BuildConfig.STZX_API_URL)
             .post(requestBody)
             .addHeader("Content-Type", "application/json")  //  显式添加 Content-Type header
+            .withDeviceAuth()
             .build()
 
         client.newCall(request).enqueue(object : Callback {
@@ -1095,7 +1155,17 @@ class MainActivity : AppCompatActivity() {
      * 开启 USB 摄像头，绑定预览回调函数
      */
     private fun startUSBCamera() {
-        mCameraClient = CameraClient.newBuilder(this).setCameraStrategy(CameraUvcStrategy(this)).setCameraRequest(CameraRequest.Builder().setPreviewWidth(1280).setPreviewHeight(480).create()).build()
+        val cameraContext = object : ContextWrapper(this) {
+            override fun getApplicationContext(): Context = this
+
+            override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter?): Intent? =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    super.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    super.registerReceiver(receiver, filter)
+                }
+        }
+        mCameraClient = CameraClient.newBuilder(this).setCameraStrategy(CameraUvcStrategy(cameraContext)).setCameraRequest(CameraRequest.Builder().setPreviewWidth(1280).setPreviewHeight(480).create()).build()
 
         mCameraView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) { mCameraClient?.openCamera(mCameraView) }
@@ -1118,7 +1188,8 @@ class MainActivity : AppCompatActivity() {
                     val currentTime = System.currentTimeMillis()
                     if (currentTime - lastFpsTime >= 1000L) {
                         val currentFps = frameCount // 提前保存，防止跨线程清零
-                        runOnUiThread { fpsTextView.text = "FPS: $currentFps" }
+                        val currentYoloStatus = yoloStatus
+                        runOnUiThread { fpsTextView.text = "FPS: $currentFps | YOLO: $currentYoloStatus" }
                         frameCount = 0
                         lastFpsTime = currentTime
                     }
@@ -1183,7 +1254,9 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         // 让 AI 推理部分在后台单独加锁慢慢算（3~5 FPS）
-                        if (!isInferencing) {
+                        if (!::tflite.isInitialized) {
+                            yoloStatus = "模型未加载"
+                        } else if (!isInferencing) {
                             isInferencing = true
                             Thread {
                                 val fullMat = Mat(); val leftMat = Mat(); val rightMat = Mat()
@@ -1208,22 +1281,24 @@ class MainActivity : AppCompatActivity() {
                                         inputBuffer.putFloat((pixelValue and 0xFF) / 255.0f)
                                     }
 
-                                    val outputArray = Array(1) { Array(11) { FloatArray(8400) } }
+                                    val outputArray = Array(1) { Array(84) { FloatArray(8400) } }
                                     tflite.run(inputBuffer, outputArray)
 
                                     // ================= 步骤 2: YOLO 后处理 (解析输出并筛选) =================
                                     val rawDetections = mutableListOf<Detection>()
+                                    var frameMaxScore = 0f
                                     for (i in 0 until 8400) {
                                         var maxClassScore = 0f
                                         var classId = -1
-                                        for (c in 0 until 7) {
-                                            if (outputArray[0][c + 4][i] > maxClassScore) {
-                                                maxClassScore = outputArray[0][c + 4][i]
-                                                classId = c
+                                        for ((cocoClassId, labelId) in cocoClassToLabelId) {
+                                            if (outputArray[0][cocoClassId + 4][i] > maxClassScore) {
+                                                maxClassScore = outputArray[0][cocoClassId + 4][i]
+                                                classId = labelId
                                             }
                                         }
+                                        if (maxClassScore > frameMaxScore) frameMaxScore = maxClassScore
 
-                                        val threshold = if (classId == 1) 0.35f else 0.50f
+                                        val threshold = if (classId == 1) 0.25f else 0.50f
 
                                         if (maxClassScore > threshold) {
                                             rawDetections.add(Detection(
@@ -1233,6 +1308,7 @@ class MainActivity : AppCompatActivity() {
                                             ))
                                         }
                                     }
+                                    yoloStatus = String.format(Locale.US, "max %.3f, 候选 %d", frameMaxScore, rawDetections.size)
 
                                     rawDetections.sortByDescending { it.score }
                                     val nmsDetections = mutableListOf<Detection>()
@@ -1394,25 +1470,26 @@ class MainActivity : AppCompatActivity() {
                                         val viewW = overlayLeft.width.toFloat()
                                         val viewH = overlayLeft.height.toFloat()
 
-                                        val closeTargets = validDetections
-                                            .filter { it.distance > 0.2f && it.distance <= 12.0f }
-                                            .sortedBy { it.distance }
+                                        val displayTargets = validDetections.sortedBy {
+                                            if (it.distance > 0.2f && it.distance <= 12.0f) it.distance else Float.MAX_VALUE
+                                        }
 
-                                        for ((index, det) in closeTargets.withIndex()) {
+                                        for ((index, det) in displayTargets.withIndex()) {
                                             val finalLabel = if (det.classId < labels.size) labels[det.classId] else "未知"
                                             val isUnknownLabel = (det.classId >= labels.size) //  未知类别不播报，只画框
                                             val finalZ = det.distance
-                                            val distanceStr = String.format("%.1f米", finalZ)
+                                            val hasMeasuredDistance = finalZ > 0.2f && finalZ <= 12.0f
+                                            val distanceStr = if (hasMeasuredDistance) String.format("%.1f米", finalZ) else ""
                                             var speedStr = ""
                                             var isTooClose = false
 
-                                            if (finalZ <= 1.0f && dangerousLabels.contains(finalLabel)) {
+                                            if (hasMeasuredDistance && finalZ <= 1.0f && dangerousLabels.contains(finalLabel)) {
                                                 isTooClose = true
                                                 hasYoloWarning = true //  新增：记录 YOLO 发出了近距离警报，阻止全局 SGBM 重复报警
                                             }
 
                                             // 语音永远只判定离你最近的那一个（index == 0）
-                                            if (index == 0) {
+                                            if (index == 0 && hasMeasuredDistance) {
                                                 val currentMeasureTime = System.currentTimeMillis()
                                                 if (lastPrimaryTime > 0L && lastPrimaryDist > 0f) {
                                                     val dt = (currentMeasureTime - lastPrimaryTime) / 1000.0f
@@ -1541,7 +1618,10 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     }
 
-                                } catch (e: Exception) { Log.e("YOLO_AI", "推理崩溃", e) }
+                                } catch (e: Exception) {
+                                    yoloStatus = "推理错误"
+                                    Log.e("YOLO_AI", "推理崩溃", e)
+                                }
                                 finally {
                                     // 务必手动释放 OpenCV Mat 内存，否则会导致内存泄漏与崩溃
                                     fullMat.release(); leftMat.release(); rightMat.release()
@@ -1618,36 +1698,71 @@ class MainActivity : AppCompatActivity() {
         return Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
     }
 
-    /**
-     * 封装 HTTP 请求，向云端 AutoDL 部署的 Qwen-VL 模型提问
-     * @param prompt 用户的语音提问内容
-     */
+    /** 通过已认证的 uniCloud 云函数请求 DeepSeek 场景分析。 */
     private fun askLlm(prompt: String) {
-        val currentFrame = latestBitmap ?: return
+        val currentFrame = latestBitmap ?: run {
+            speakOut("未获取到当前画面", isInterrupt = true)
+            return
+        }
+        if (myDeviceId.isBlank() || deviceToken().isBlank()) {
+            speakOut("设备尚未初始化", isInterrupt = true)
+            return
+        }
+        if (isLlmRequestInFlight) {
+            speakOut("正在分析，请稍候", isInterrupt = true)
+            return
+        }
+        isLlmRequestInFlight = true
+
         Thread {
             try {
-                //  核心修复：强制约束大模型的“话痨”属性！
-                // 在用户真实提问前，强行植入一段极其严格的身份约束和字数限制指令。
-                val strictPrompt = "你是一个为视障人士服务的导盲助手。请用极其简短、精炼的一句话回答，字数务必控制在20字以内，绝不能有废话！用户问：$prompt"
-
-                // 构建 Qwen-VL 所需的 JSON Payload，传入加上了紧箍咒的 strictPrompt
                 val json = JSONObject().apply {
-                    put("model", MODEL_NAME); put("prompt", strictPrompt); put("stream", false)
-                    put("images", JSONArray().apply { put(bitmapToBase64(currentFrame)) }) // 传入单张多模态图片
+                    put("action", "analyzeScene")
+                    put("deviceId", myDeviceId)
+                    put("prompt", prompt.trim())
+                    put("imageBase64", bitmapToBase64(currentFrame))
                 }
-                // 发送 POST 请求
-                client.newCall(Request.Builder().url("$API_URL/api/generate").post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()).enqueue(object : Callback {
+                val request = Request.Builder()
+                    .url(BuildConfig.STZX_API_URL)
+                    .withDeviceAuth()
+                    .post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+
+                visionClient.newCall(request).enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        speakOut("网络失败", isInterrupt = true)
+                        isLlmRequestInFlight = false
+                        Log.e("DeepSeek", "场景分析请求失败", e)
+                        speakOut("场景分析失败，请检查网络", isInterrupt = true)
                     }
+
                     override fun onResponse(call: Call, response: Response) {
-                        response.use {
-                            //  大模型返回结果，也是按键触发的一部分，拥有最高打断特权
-                            if (it.isSuccessful) speakOut(JSONObject(it.body?.string() ?: "").getString("response"), isInterrupt = true)
+                        try {
+                            response.use {
+                                val body = it.body?.string().orEmpty()
+                                val result = runCatching { JSONObject(body) }.getOrNull()
+                                if (!it.isSuccessful || result?.optBoolean("success") != true) {
+                                    val message = result?.optString("msg")?.takeIf(String::isNotBlank)
+                                        ?: "场景分析失败"
+                                    speakOut(message, isInterrupt = true)
+                                    return
+                                }
+
+                                val answer = result.optString("answer").trim()
+                                speakOut(answer.ifBlank { "未获得有效的识别结果" }, isInterrupt = true)
+                            }
+                        } catch (e: Exception) {
+                            Log.e("DeepSeek", "场景分析响应解析失败", e)
+                            speakOut("场景分析失败", isInterrupt = true)
+                        } finally {
+                            isLlmRequestInFlight = false
                         }
                     }
                 })
-            } catch (e: Exception) {}
+            } catch (e: Exception) {
+                isLlmRequestInFlight = false
+                Log.e("DeepSeek", "场景分析请求构建失败", e)
+                speakOut("场景分析失败", isInterrupt = true)
+            }
         }.start()
     }
 

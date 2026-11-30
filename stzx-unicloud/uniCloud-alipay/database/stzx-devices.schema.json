@@ -1,0 +1,26 @@
+{
+  "bsonType": "object",
+  "description": "Registered STZX cane devices",
+  "permission": {
+    ".read": false,
+    ".create": false,
+    ".update": false,
+    ".delete": false
+  },
+  "required": ["device_id", "device_token_hash", "status", "created_at", "last_seen_at"],
+  "properties": {
+    "_id": { "description": "Database ID" },
+    "device_id": { "bsonType": "string" },
+    "device_token_hash": { "bsonType": "string" },
+    "pairing_nonce": { "bsonType": "string" },
+    "pairing_code_hash": { "bsonType": "string" },
+    "pairing_expires_at": { "bsonType": "long" },
+    "pairing_used": { "bsonType": "bool" },
+    "recovery_code_hash": { "bsonType": "string" },
+    "recovery_expires_at": { "bsonType": "long" },
+    "recovery_attempts": { "bsonType": "int" },
+    "status": { "bsonType": "string", "enum": ["active", "disabled"] },
+    "created_at": { "bsonType": "long" },
+    "last_seen_at": { "bsonType": "long" }
+  }
+}

@@ -1,0 +1,25 @@
+[
+  {
+    "IndexName": "device_alert_time",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "device_id", "Direction": "1", "Type": "varchar" },
+        { "Name": "server_time", "Direction": "-1", "Type": "long" }
+      ],
+      "MgoIsUnique": false,
+      "MgoIsSparse": false
+    }
+  },
+  {
+    "IndexName": "device_unacknowledged_alerts",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "device_id", "Direction": "1", "Type": "varchar" },
+        { "Name": "acknowledged", "Direction": "1", "Type": "bool" },
+        { "Name": "server_time", "Direction": "-1", "Type": "long" }
+      ],
+      "MgoIsUnique": false,
+      "MgoIsSparse": false
+    }
+  }
+]

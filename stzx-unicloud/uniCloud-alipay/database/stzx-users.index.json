@@ -1,0 +1,12 @@
+[
+  {
+    "IndexName": "phone_unique",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        { "Name": "phone", "Direction": "1", "Type": "varchar" }
+      ],
+      "MgoIsUnique": true,
+      "MgoIsSparse": false
+    }
+  }
+]

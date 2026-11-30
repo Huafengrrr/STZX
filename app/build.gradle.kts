@@ -3,6 +3,12 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+val stzxApiUrl = providers.gradleProperty("STZX_API_URL")
+    .orElse("https://example.invalid/stzx-api")
+    .get()
+
+val amapWebKey = providers.gradleProperty("AMAP_WEB_KEY").orElse("").get()
+
 android {
     namespace = "com.example.myapplication1"
 
@@ -17,13 +23,17 @@ android {
     defaultConfig {
         applicationId = "com.example.myapplication1"
         minSdk = 24
-        targetSdk = 30 // 提升至 34 以满足现代安卓系统的安全与性能要求
+        targetSdk = 34 // 提升至 34 以满足现代安卓系统的安全与性能要求
         versionCode = 1
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "STZX_API_URL", "\"$stzxApiUrl\"")
+        buildConfigField("String", "AMAP_WEB_KEY", "\"$amapWebKey\"")
+    }
 
-
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
@@ -49,7 +59,7 @@ android {
         jvmTarget = "11"
     }
 
-    // 👇 🌟 在 android { } 的最后面加上这段“暴力剔除”代码
+    // 发布包仅面向 ARM64 Android 真机。
     packaging {
         jniLibs {
             // 物理拉黑：绝对不允许这四个架构的库打包进 APK！
@@ -91,7 +101,7 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
 
     // 🌟 原作者最新重写的 v3.x 架构！稳定，无底层报错！
-    implementation("com.github.jiangdongguo.AndroidUSBCamera:libausbc:3.2.0")
+    implementation("com.github.jiangdongguo.AndroidUSBCamera:libausbc:3.2.4")
 
     // 🌟 直接从云端拉取官方已经编译好的 OpenCV 终极包！彻底告别 NDK！
     implementation("org.opencv:opencv:4.10.0")

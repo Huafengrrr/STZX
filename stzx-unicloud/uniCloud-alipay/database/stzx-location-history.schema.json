@@ -1,0 +1,22 @@
+{
+  "bsonType": "object",
+  "description": "Device location history",
+  "permission": {
+    ".read": false,
+    ".create": false,
+    ".update": false,
+    ".delete": false
+  },
+  "required": ["device_id", "latitude", "longitude", "status", "fix_time", "server_time", "create_time"],
+  "properties": {
+    "_id": { "description": "Database ID" },
+    "device_id": { "bsonType": "string" },
+    "latitude": { "bsonType": "double" },
+    "longitude": { "bsonType": "double" },
+    "accuracy": { "bsonType": "double" },
+    "status": { "bsonType": "string", "enum": ["Normal", "FALL", "SOS"] },
+    "fix_time": { "bsonType": "long" },
+    "server_time": { "bsonType": "long" },
+    "create_time": { "bsonType": "long" }
+  }
+}

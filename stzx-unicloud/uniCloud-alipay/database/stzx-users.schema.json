@@ -1,0 +1,21 @@
+{
+  "bsonType": "object",
+  "description": "STZX family user accounts",
+  "permission": {
+    ".read": false,
+    ".create": false,
+    ".update": false,
+    ".delete": false
+  },
+  "required": ["phone", "password_salt", "password_hash", "status", "created_at"],
+  "properties": {
+    "_id": { "description": "Database ID" },
+    "phone": { "bsonType": "string", "description": "Mainland China mobile number" },
+    "password_salt": { "bsonType": "string" },
+    "password_hash": { "bsonType": "string" },
+    "status": { "bsonType": "string", "enum": ["active", "disabled"] },
+    "failed_login_count": { "bsonType": "int" },
+    "locked_until": { "bsonType": "long" },
+    "created_at": { "bsonType": "long" }
+  }
+}
